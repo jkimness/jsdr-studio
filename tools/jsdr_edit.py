@@ -240,18 +240,34 @@ def prep(src, name):
     full = whisper_islands(wav, isl, wd)
     split, lo, hi = guess_who(isl)
     face = find_face(src, wd, dur)
-    lines = []
+    lines, ghosts = [], []
+    phrases = [x.strip(" .") for x in re.split(r"[,.]", CFG["whisper"].get("prompt", "")) if len(x.strip(" .")) >= 4]
     for k, s in enumerate(isl):
         if not s["text"]:
             continue
+        span, chars = s["b"] - s["a"], len(s["text"].replace(" ", ""))
+        echo = sum(1 for x in phrases if x in s["text"])
+        if chars / max(span, 0.05) > 14 or (echo >= 2 and span < 3):     # 그 시간에 말할 수 없는 글자 수, 또는 전사 도움말을 그대로 받아 적은 것
+            ghosts.append(f"{s['a']:.2f}~{s['b']:.2f} {s['text']}")
+            continue
         parts = split_caption(s["text"], CFG["caption_chars"])
-        tot, a = sum(len(p) for p in parts), s["a"]
+        if span < 0.5 * len(parts):
+            parts = [s["text"]]
+        tot, a, done = sum(len(p) for p in parts), s["a"], 0
         for i, p in enumerate(parts):
-            b = s["b"] if i == len(parts) - 1 else round(dip(db, hop, a + (s["b"] - s["a"]) * len(p) / max(1, tot)), 3)
-            b = max(b, a + 0.2)
-            lines.append({"id": f"{k}" + ("abcdefgh"[i] if len(parts) > 1 else ""), "a": round(a, 3), "b": round(min(b, s["b"]), 3),
+            done += len(p); left = len(parts) - 1 - i
+            if left == 0:
+                b = s["b"]
+            else:
+                b = dip(db, hop, s["a"] + span * done / max(1, tot))
+                b = min(max(b, a + 0.3), s["b"] - 0.3 * left)          # 조각마다 0.3초는 남긴다 (길이 0 줄을 만들지 않는다)
+            lines.append({"id": f"{k}" + ("abcdefgh"[i] if len(parts) > 1 else ""), "a": round(a, 3), "b": round(b, 3),
                           "who": s["who"], "text": p})
             a = lines[-1]["b"]
+    if ghosts:
+        print(f"  전사 환각으로 보여 뺀 덩어리 {len(ghosts)}개 (원본에는 그대로 있다, 필요하면 listen 으로 확인):")
+        for g in ghosts:
+            print("    ", g)
     json.dump({"name": name, "src": src, "dur": dur, "size": [w, h], "face": face, "islands": isl},
               open(plan_path(name, "words"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     md = [f"# {name} 전사 (말 덩어리 {len(isl)}개, {dur:.0f}초)", "",
